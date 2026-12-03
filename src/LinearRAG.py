@@ -229,7 +229,12 @@ class LinearRAG:
                 sorted_passage_indices,sorted_passage_scores = self.dense_passage_retrieval(question_embedding, allowed_passage_hash_ids, passage_similarities)
                 final_passage_indices = sorted_passage_indices[:self.config.retrieval_top_k]
                 final_passage_scores = sorted_passage_scores[:self.config.retrieval_top_k]
-                final_passages = [self.passage_embedding_store.texts[idx] for idx in final_passage_indices]
+                final_passages = [
+                    self.passage_embedding_store.hash_id_to_text[
+                        self.passage_hash_ids[idx]
+                    ]
+                    for idx in final_passage_indices
+                ]
             result = {
                 "question": question,
                 "sorted_passage": final_passages,
