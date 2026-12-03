@@ -31,15 +31,16 @@ class ChapterRetrievalTests(unittest.TestCase):
         }
         rag.chapter_embeddings = np.array([[1.0, 0.0], [0.0, 1.0]])
         rag.passage_to_chapter = {0: "book1-chapter1", 1: "book1-chapter1", 2: "book1-chapter2"}
-        rag.passage_embedding_store = type("Store", (), {"hash_ids": ["p0", "p1", "p2"]})()
-        rag.passage_embeddings = np.array([[0.9, 0.1], [0.8, 0.2], [0.1, 0.9]])
+        rag.passage_hash_ids = ["p0", "p1", "p2"]
+        rag.passage_embeddings = np.array([[0.9, 0.1], [0.8, 0.2], [1.0, 0.0]])
         rag.config = type("Config", (), {"chapter_top_k": 1, "chapter_global_fallback": 1})()
 
         allowed, info = rag._chapter_candidates(np.array([1.0, 0.0]))
 
         self.assertEqual(info["selected_chapters"][0]["chapter"], "Book 1 | Chapter 1: Start")
-        self.assertIn("p0", allowed)
-        self.assertEqual(info["chapter_candidate_passages"], 2)
+        self.assertIn("p2", allowed)
+        self.assertEqual(info["chapter_candidate_passages"], 3)
+        self.assertEqual(info["chapter_global_fallback"], 1)
 
     def test_dense_retrieval_uses_active_passage_hash_order(self):
         rag = LinearRAG.__new__(LinearRAG)
