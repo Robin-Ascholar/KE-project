@@ -7,9 +7,15 @@ import numpy as np
 
 utils_stub = types.ModuleType("src.utils")
 utils_stub.compute_mdhash_id = lambda content, prefix="": prefix + md5(content.encode()).hexdigest()
-sys.modules.setdefault("src.utils", utils_stub)
-
-from src.embedding_store import EmbeddingStore
+previous_utils = sys.modules.get("src.utils")
+sys.modules["src.utils"] = utils_stub
+try:
+    from src.embedding_store import EmbeddingStore
+finally:
+    if previous_utils is None:
+        del sys.modules["src.utils"]
+    else:
+        sys.modules["src.utils"] = previous_utils
 
 
 class EmbeddingStoreTests(unittest.TestCase):
