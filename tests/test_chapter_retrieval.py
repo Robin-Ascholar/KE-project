@@ -41,6 +41,18 @@ class ChapterRetrievalTests(unittest.TestCase):
         self.assertIn("p0", allowed)
         self.assertEqual(info["chapter_candidate_passages"], 2)
 
+    def test_dense_retrieval_uses_active_passage_hash_order(self):
+        rag = LinearRAG.__new__(LinearRAG)
+        rag.passage_hash_ids = ["active-second", "active-first"]
+        rag.passage_embeddings = np.array([[0.0, 1.0], [1.0, 0.0]])
+
+        indices, _ = rag.dense_passage_retrieval(
+            np.array([1.0, 0.0]),
+            allowed_passage_hash_ids={"active-first"},
+        )
+
+        self.assertEqual(indices.tolist(), [1])
+
     def test_metadata_parser_groups_passages(self):
         rag = LinearRAG.__new__(LinearRAG)
         passages = [

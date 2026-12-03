@@ -183,8 +183,11 @@ class LinearRAG:
         if not getattr(self, "_retrieval_runtime_ready", False):
             self.entity_hash_ids = list(self.entity_embedding_store.hash_id_to_text.keys())
             self.entity_embeddings = np.array(self.entity_embedding_store.embeddings)
-            self.passage_hash_ids = list(self.passage_embedding_store.hash_id_to_text.keys())
-            self.passage_embeddings = np.array(self.passage_embedding_store.embeddings)
+            if not hasattr(self, "passage_hash_ids"):
+                self.passage_hash_ids = list(self.passage_embedding_store.hash_ids)
+                self.passage_embeddings = self.passage_embedding_store.get_embeddings(
+                    self.passage_hash_ids
+                )
             self.sentence_hash_ids = list(self.sentence_embedding_store.hash_id_to_text.keys())
             self.sentence_embeddings = np.array(self.sentence_embedding_store.embeddings)
             self.node_name_to_vertex_idx = {v["name"]: v.index for v in self.graph.vs if "name" in v.attributes()}
@@ -603,7 +606,7 @@ class LinearRAG:
 
         for i, dpr_passage_index in enumerate(dpr_passage_indices):
             total_entity_bonus = 0
-            passage_hash_id = self.passage_embedding_store.hash_ids[dpr_passage_index]
+            passage_hash_id = self.passage_hash_ids[dpr_passage_index]
             dpr_passage_score = dpr_passage_scores[i]
             passage_text_lower = self.passage_embedding_store.hash_id_to_text[passage_hash_id].lower()
             for entity_hash_id, (entity_id, entity_score, tier) in actived_entities.items():
@@ -632,7 +635,7 @@ class LinearRAG:
         if allowed_passage_hash_ids is not None:
             sorted_passage_indices = np.array([
                 index for index in sorted_passage_indices
-                if self.passage_embedding_store.hash_ids[index] in allowed_passage_hash_ids
+                if self.passage_hash_ids[index] in allowed_passage_hash_ids
             ])
         sorted_passage_scores = question_passage_similarities[sorted_passage_indices].tolist()
         return sorted_passage_indices, sorted_passage_scores
@@ -733,7 +736,13 @@ class LinearRAG:
         self.node_to_node_stats = defaultdict(dict)
         self.entity_to_sentence_stats = defaultdict(dict)
         self.passage_embedding_store.insert_text(passages)
-        self.passage_embeddings = np.asarray(self.passage_embedding_store.embeddings)
+        self.passage_hash_ids = [
+            self.passage_embedding_store.text_to_hash_id[passage]
+            for passage in passages
+        ]
+        self.passage_embeddings = self.passage_embedding_store.get_embeddings(
+            self.passage_hash_ids
+        )
         if self.config.enable_chapter_retrieval:
             self._load_chapter_metadata(passages)
             self._build_chapter_index()
@@ -773,7 +782,7 @@ class LinearRAG:
         fallback = global_indices[:max(0, self.config.chapter_global_fallback)]
         fallback_added = {int(index) for index in fallback if int(index) not in allowed}
         allowed.update(int(index) for index in fallback)
-        allowed_hash_ids = {self.passage_embedding_store.hash_ids[index] for index in allowed}
+        allowed_hash_ids = {self.passage_hash_ids[index] for index in allowed}
         return allowed_hash_ids, {
             "retrieval_mode": "chapter_coarse_to_fine",
             "selected_chapters": [
