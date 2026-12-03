@@ -212,16 +212,21 @@ class LinearRAG:
             question_embedding = self.config.embedding_model.encode(question,normalize_embeddings=True,show_progress_bar=False,batch_size=self.config.batch_size)
             allowed_passage_hash_ids = None
             chapter_info = {}
+            passage_similarities = None
             if self.config.enable_chapter_retrieval:
-                allowed_passage_hash_ids, chapter_info = self._chapter_candidates(question_embedding)
+                passage_similarities = self._passage_similarities(question_embedding)
+                allowed_passage_hash_ids, chapter_info = self._chapter_candidates(
+                    question_embedding,
+                    passage_similarities,
+                )
             seed_entity_indices,seed_entities,seed_entity_hash_ids,seed_entity_scores = self.get_seed_entities(question)
             if len(seed_entities) != 0:
-                sorted_passage_hash_ids,sorted_passage_scores = self.graph_search_with_seed_entities(question,question_embedding,seed_entity_indices,seed_entities,seed_entity_hash_ids,seed_entity_scores, allowed_passage_hash_ids)
+                sorted_passage_hash_ids,sorted_passage_scores = self.graph_search_with_seed_entities(question,question_embedding,seed_entity_indices,seed_entities,seed_entity_hash_ids,seed_entity_scores, allowed_passage_hash_ids, passage_similarities)
                 final_passage_hash_ids = sorted_passage_hash_ids[:self.config.retrieval_top_k]
                 final_passage_scores = sorted_passage_scores[:self.config.retrieval_top_k]
                 final_passages = [self.passage_embedding_store.hash_id_to_text[passage_hash_id] for passage_hash_id in final_passage_hash_ids]
             else:
-                sorted_passage_indices,sorted_passage_scores = self.dense_passage_retrieval(question_embedding, allowed_passage_hash_ids)
+                sorted_passage_indices,sorted_passage_scores = self.dense_passage_retrieval(question_embedding, allowed_passage_hash_ids, passage_similarities)
                 final_passage_indices = sorted_passage_indices[:self.config.retrieval_top_k]
                 final_passage_scores = sorted_passage_scores[:self.config.retrieval_top_k]
                 final_passages = [self.passage_embedding_store.texts[idx] for idx in final_passage_indices]
@@ -296,12 +301,12 @@ class LinearRAG:
                 (num_sentences, num_entities), device=self.device
             )
 
-    def graph_search_with_seed_entities(self, question, question_embedding, seed_entity_indices, seed_entities, seed_entity_hash_ids, seed_entity_scores, allowed_passage_hash_ids=None):
+    def graph_search_with_seed_entities(self, question, question_embedding, seed_entity_indices, seed_entities, seed_entity_hash_ids, seed_entity_scores, allowed_passage_hash_ids=None, passage_similarities=None):
         if self.config.use_vectorized_retrieval:
             entity_weights, actived_entities = self.calculate_entity_scores_vectorized(question_embedding,seed_entity_indices,seed_entities,seed_entity_hash_ids,seed_entity_scores)
         else:
             entity_weights, actived_entities = self.calculate_entity_scores(question_embedding,seed_entity_indices,seed_entities,seed_entity_hash_ids,seed_entity_scores)
-        passage_weights = self.calculate_passage_scores(question, question_embedding, actived_entities, allowed_passage_hash_ids)
+        passage_weights = self.calculate_passage_scores(question, question_embedding, actived_entities, allowed_passage_hash_ids, passage_similarities)
         node_weights = entity_weights + passage_weights
         ppr_sorted_passage_indices,ppr_sorted_passage_scores = self.run_ppr(node_weights, allowed_passage_hash_ids)
         return ppr_sorted_passage_indices,ppr_sorted_passage_scores
@@ -594,9 +599,13 @@ class LinearRAG:
 
         return entity_weights, actived_entities
 
-    def calculate_passage_scores(self, question, question_embedding, actived_entities, allowed_passage_hash_ids=None):
+    def calculate_passage_scores(self, question, question_embedding, actived_entities, allowed_passage_hash_ids=None, passage_similarities=None):
         passage_weights = np.zeros(len(self.graph.vs["name"]))
-        dpr_passage_indices, dpr_passage_scores = self.dense_passage_retrieval(question_embedding, allowed_passage_hash_ids)
+        dpr_passage_indices, dpr_passage_scores = self.dense_passage_retrieval(
+            question_embedding,
+            allowed_passage_hash_ids,
+            passage_similarities,
+        )
         dpr_passage_scores = min_max_normalize(dpr_passage_scores)
         apply_attribute_boost = (
             self.config.enable_hybrid_attribute_fallback
@@ -628,16 +637,20 @@ class LinearRAG:
             passage_weights[passage_node_idx] = passage_score * self.config.passage_node_weight
         return passage_weights
 
-    def dense_passage_retrieval(self, question_embedding, allowed_passage_hash_ids=None):
+    def _passage_similarities(self, question_embedding):
         question_emb = question_embedding.reshape(1, -1)
-        question_passage_similarities = np.dot(self.passage_embeddings, question_emb.T).flatten()
-        sorted_passage_indices = np.argsort(question_passage_similarities)[::-1]
+        return np.dot(self.passage_embeddings, question_emb.T).flatten()
+
+    def dense_passage_retrieval(self, question_embedding, allowed_passage_hash_ids=None, passage_similarities=None):
+        if passage_similarities is None:
+            passage_similarities = self._passage_similarities(question_embedding)
+        sorted_passage_indices = np.argsort(passage_similarities)[::-1]
         if allowed_passage_hash_ids is not None:
             sorted_passage_indices = np.array([
                 index for index in sorted_passage_indices
                 if self.passage_hash_ids[index] in allowed_passage_hash_ids
             ])
-        sorted_passage_scores = question_passage_similarities[sorted_passage_indices].tolist()
+        sorted_passage_scores = passage_similarities[sorted_passage_indices].tolist()
         return sorted_passage_indices, sorted_passage_scores
 
     def _is_attribute_query(self, question):
@@ -772,13 +785,16 @@ class LinearRAG:
             os.makedirs(os.path.dirname(output_graphml_path), exist_ok=True)
             self.graph.write_graphml(output_graphml_path)
 
-    def _chapter_candidates(self, question_embedding):
+    def _chapter_candidates(self, question_embedding, passage_similarities=None):
         scores = np.dot(self.chapter_embeddings, np.asarray(question_embedding).reshape(-1, 1)).flatten()
         order = np.argsort(scores)[::-1]
         selected = order[:max(1, self.config.chapter_top_k)]
         selected_keys = [self.chapter_keys[i] for i in selected]
         allowed = {index for index, key in self.passage_to_chapter.items() if key in selected_keys}
-        global_indices, global_scores = self.dense_passage_retrieval(question_embedding)
+        global_indices, global_scores = self.dense_passage_retrieval(
+            question_embedding,
+            passage_similarities=passage_similarities,
+        )
         fallback = global_indices[:max(0, self.config.chapter_global_fallback)]
         fallback_added = {int(index) for index in fallback if int(index) not in allowed}
         allowed.update(int(index) for index in fallback)

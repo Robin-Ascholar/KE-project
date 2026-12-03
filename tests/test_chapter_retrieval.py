@@ -54,6 +54,21 @@ class ChapterRetrievalTests(unittest.TestCase):
 
         self.assertEqual(indices.tolist(), [1])
 
+    def test_dense_retrieval_reuses_precomputed_similarities(self):
+        rag = LinearRAG.__new__(LinearRAG)
+        rag.passage_hash_ids = ["p0", "p1"]
+        rag._passage_similarities = lambda _: self.fail(
+            "similarities should not be recomputed"
+        )
+
+        indices, scores = rag.dense_passage_retrieval(
+            np.array([1.0, 0.0]),
+            passage_similarities=np.array([0.25, 0.75]),
+        )
+
+        self.assertEqual(indices.tolist(), [1, 0])
+        self.assertEqual(scores, [0.75, 0.25])
+
     def test_metadata_parser_groups_passages(self):
         rag = LinearRAG.__new__(LinearRAG)
         passages = [
